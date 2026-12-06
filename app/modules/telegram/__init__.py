@@ -5,6 +5,7 @@ from typing import Dict, Optional, Union, List, Tuple, Any
 
 from app.core.context import MediaInfo, Context
 from app.core.event import eventmanager
+from app.helper.image import ImageHelper
 from app.log import logger
 from app.modules import _ModuleBase, _MessageBase
 from app.modules.telegram.telegram import Telegram
@@ -530,19 +531,81 @@ class TelegramModule(_ModuleBase, _MessageBase[Telegram]):
                     original_message_id = (
                         message.original_message_id if has_interaction_context else None
                     )
-                    client.send_msg(
-                        title=message.title,
-                        text=message.text,
-                        image=message.image,
-                        userid=userid,
-                        link=message.link,
-                        buttons=message.buttons,
-                        force_reply=message.force_reply,
-                        original_message_id=original_message_id,
-                        original_chat_id=message.original_chat_id,
-                        disable_web_page_preview=message.disable_web_page_preview,
-                        parse_mode=message.parse_mode,
+                    rendered_card = (
+                        self._render_card_notification(message)
+                        if not has_interaction_context and message.card_data
+                        else None
                     )
+                    if rendered_card:
+                        card_bytes, _ = rendered_card
+                        client.send_msg(
+                            title="",
+                            text=None,
+                            image=card_bytes,
+                            userid=userid,
+                            link=None,
+                            original_chat_id=message.original_chat_id,
+                            disable_web_page_preview=message.disable_web_page_preview,
+                            parse_mode=message.parse_mode,
+                        )
+                    else:
+                        client.send_msg(
+                            title=message.title,
+                            text=message.text,
+                            image=message.image,
+                            userid=userid,
+                            link=message.link,
+                            buttons=message.buttons,
+                            force_reply=message.force_reply,
+                            original_message_id=original_message_id,
+                            original_chat_id=message.original_chat_id,
+                            disable_web_page_preview=message.disable_web_page_preview,
+                            parse_mode=message.parse_mode,
+                        )
+
+    @staticmethod
+    def _render_card_notification(
+        message: Notification,
+    ) -> Optional[tuple[bytes, str]]:
+        """
+        根据通知中的 card_data 渲染海报融合卡片图片及极简摘要。
+        """
+        card_data = message.card_data
+        if not isinstance(card_data, dict) or not card_data.get("title"):
+            return None
+        try:
+            image_helper = ImageHelper()
+            backdrop_url = card_data.get("backdrop_url") or message.image
+            poster_url = card_data.get("poster_url")
+            backdrop_bytes = (
+                image_helper.fetch_image(backdrop_url) if backdrop_url else None
+            )
+            poster_bytes = (
+                image_helper.fetch_image(poster_url)
+                if poster_url and poster_url != backdrop_url
+                else None
+            )
+            accent_raw = card_data.get("accent_color") or (56, 189, 248)
+            accent_color = (int(accent_raw[0]), int(accent_raw[1]), int(accent_raw[2]))
+            card_bytes = image_helper.render_notification_card(
+                status_text=str(card_data.get("status_text") or "通知"),
+                title=str(card_data.get("title") or ""),
+                year=card_data.get("year"),
+                episode_tag=card_data.get("episode_tag"),
+                category=card_data.get("category"),
+                specs=card_data.get("specs"),
+                timestamp=card_data.get("timestamp"),
+                accent_color=accent_color,
+                backdrop_bytes=backdrop_bytes,
+                poster_bytes=poster_bytes,
+            )
+            if not card_bytes:
+                return None
+            caption = str(card_data.get("caption") or card_data.get("title") or "")
+            return card_bytes, caption
+        except Exception as err:
+            logger.warning(f"生成 Telegram 通知卡片失败，回退文本模式: {err}")
+            return None
 
     def post_medias_message(
         self, message: Notification, medias: List[MediaInfo]

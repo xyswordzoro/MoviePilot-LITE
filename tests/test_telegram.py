@@ -737,3 +737,124 @@ def test_send_msg_edit_with_image_falls_back_to_text_when_image_url_unavailable(
     assert "测试标题" in edit_kwargs["text"]
     assert "测试内容" in edit_kwargs["text"]
     assert edit_kwargs["reply_markup"] is not None
+
+
+def test_render_notification_card_returns_valid_png():
+    """测试通知卡片图片渲染返回合法 PNG 字节流且支持无图降级。"""
+    from io import BytesIO
+    from PIL import Image
+    from app.helper.image import ImageHelper
+
+    sample_buf = BytesIO()
+    Image.new("RGB", (640, 360), (20, 40, 80)).save(sample_buf, format="JPEG")
+    sample_bytes = sample_buf.getvalue()
+
+    helper = ImageHelper()
+    card_bytes = helper.render_notification_card(
+        status_text="开始下载",
+        title="仙逆",
+        year="2023",
+        episode_tag="S01E170",
+        category="动漫",
+        specs=[("站点", "憨憨"), ("质量", "WEB-DL 2160p"), ("大小", "1.53 GB")],
+        timestamp="2026-12-06 17:52:17",
+        backdrop_bytes=sample_bytes,
+    )
+    assert card_bytes is not None
+    with Image.open(BytesIO(card_bytes)) as img:
+        assert img.format == "PNG"
+        assert img.size == (1200, 675)
+
+    no_img_bytes = helper.render_notification_card(
+        status_text="已入库",
+        title="测试剧集",
+        specs=[("数量", "1 个")],
+    )
+    assert no_img_bytes is not None
+
+
+def test_telegram_module_post_message_uses_rendered_card():
+    """带有 card_data 的普通通知应渲染海报卡片并以内存图片发送极简摘要。"""
+    from app.schemas.types import NotificationType, ContentType
+
+    module = TelegramModule()
+    mock_client = MagicMock()
+    mock_conf = SimpleNamespace(name="tg-main", config={})
+    message = Notification(
+        mtype=NotificationType.Download,
+        ctype=ContentType.DownloadAdded,
+        title="旧标题",
+        text="旧正文",
+        image="https://example.com/backdrop.jpg",
+        card_data={
+            "status_text": "开始下载",
+            "accent_color": (56, 189, 248),
+            "title": "仙逆",
+            "year": "2023",
+            "episode_tag": "S01E170",
+            "category": "动漫",
+            "specs": [("站点", "憨憨")],
+            "timestamp": "2026-12-06 17:52:17",
+            "backdrop_url": "https://example.com/backdrop.jpg",
+            "caption": "开始下载 · 仙逆 (2023) S01E170",
+        },
+    )
+
+    with patch.object(module, "get_configs", return_value={"tg-main": mock_conf}), \
+            patch.object(module, "check_message", return_value=True), \
+            patch.object(module, "get_instance", return_value=mock_client), \
+            patch("app.modules.telegram.ImageHelper") as mock_img_cls:
+        mock_img_cls.return_value.fetch_image.return_value = None
+        mock_img_cls.return_value.render_notification_card.return_value = b"png-bytes"
+        module.post_message(message)
+
+    mock_client.send_msg.assert_called_once()
+    send_kwargs = mock_client.send_msg.call_args.kwargs
+    assert send_kwargs["image"] == b"png-bytes"
+    assert send_kwargs["title"] == ""
+    assert send_kwargs["text"] is None
+    assert send_kwargs["link"] is None
+
+
+def test_send_msg_pure_image_without_caption(telegram):
+    """仅传内存图片字节流且标题/正文为空时应发送纯图片消息。"""
+    result = telegram.send_msg(title="", text=None, image=b"png-bytes")
+    assert result and result.get("success")
+    telegram.bot.send_photo.assert_called_once()
+    assert telegram.bot.send_photo.call_args.kwargs["caption"] is None
+
+
+def test_chain_base_build_notification_card_data():
+    """ChainBase._build_notification_card_data 应正确组装下载与入库卡片数据。"""
+    from app.chain import ChainBase
+    from app.schemas.types import ContentType, NotificationType
+
+    meta = MetaInfo("Renegade Immortal S01E170 2023 2160p WEB-DL H265-HHWEB")
+    media = MediaInfo()
+    media.title = "仙逆"
+    media.year = "2023"
+    media.type = MediaType.TV
+    media.category = "动漫"
+    media.backdrop_path = "https://example.com/backdrop.jpg"
+    media.poster_path = "https://example.com/poster.jpg"
+    torrent = TorrentInfo(
+        title="Renegade Immortal S01E170",
+        site_name="憨憨",
+        size=1642824990,
+        pubdate="2026-12-06 17:52:17",
+    )
+    msg = Notification(
+        mtype=NotificationType.Download,
+        ctype=ContentType.DownloadAdded,
+        title="t",
+        text="x",
+    )
+    card_data = ChainBase._build_notification_card_data(
+        message=msg, meta=meta, mediainfo=media, torrentinfo=torrent
+    )
+    assert card_data is not None
+    assert card_data["status_text"] == "开始下载"
+    assert card_data["title"] == "仙逆"
+    assert card_data["episode_tag"] == "S01E170"
+    assert ("站点", "憨憨") in card_data["specs"]
+    assert card_data["caption"] == "开始下载 · 仙逆 (2023) S01E170"

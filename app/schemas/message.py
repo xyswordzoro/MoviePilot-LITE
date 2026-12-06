@@ -257,6 +257,8 @@ class Notification(BaseModel):
     parse_mode: Optional[str] = None
     # 是否写入消息历史
     save_history: bool = True
+    # 通知卡片渲染数据（用于生成海报融合通知图）
+    card_data: Optional[dict] = None
 
     def to_dict(self):
         """

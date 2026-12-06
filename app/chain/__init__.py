@@ -22,7 +22,12 @@ from app.core.plugin import PluginManager
 from app.db.message_oper import MessageOper
 from app.db.systemconfig_oper import SystemConfigOper
 from app.db.user_oper import UserOper
-from app.helper.message import MessageHelper, MessageQueueManager, MessageTemplateHelper
+from app.helper.message import (
+    MessageHelper,
+    MessageQueueManager,
+    MessageTemplateHelper,
+    TemplateHelper,
+)
 from app.helper.server import MoviePilotServerHelper
 from app.helper.service import ServiceConfigHelper
 from app.log import logger
@@ -43,6 +48,7 @@ from app.schemas import (
 from app.utils.identity import normalize_internal_user_id
 from app.utils.media import normalize_media_source
 from app.schemas.message import ChannelCapability, ChannelCapabilityManager
+from app.schemas.types import ContentType
 from app.schemas.category import CategoryConfig
 from app.schemas.types import (
     TorrentStatus,
@@ -192,6 +198,111 @@ class ChainBase(metaclass=ABCMeta):
             )
         except Exception as err:
             logger.debug(f"结束消息处理状态失败: {err}")
+
+    @staticmethod
+    def _build_notification_card_data(
+        message: Notification,
+        meta: Optional[MetaBase] = None,
+        mediainfo: Optional[MediaInfo] = None,
+        torrentinfo: Optional[TorrentInfo] = None,
+        transferinfo: Optional[TransferInfo] = None,
+        **kwargs,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        构建海报融合通知卡片所需的渲染数据，仅对核心媒体通知类型生成。
+        """
+        if not message.ctype or (not mediainfo and not meta):
+            return None
+
+        theme_map = {
+            ContentType.DownloadAdded: ("开始下载", (56, 189, 248)),
+            ContentType.OrganizeSuccess: ("已入库", (52, 211, 153)),
+            ContentType.SubscribeAdded: ("已添加订阅", (251, 191, 36)),
+            ContentType.SubscribeComplete: ("已完成订阅", (167, 139, 250)),
+        }
+        theme = theme_map.get(message.ctype)
+        if not theme:
+            return None
+
+        status_text, accent_color = theme
+        ctx = TemplateHelper().builder.build(
+            meta=meta,
+            mediainfo=mediainfo,
+            torrentinfo=torrentinfo,
+            transferinfo=transferinfo,
+            include_raw_objects=False,
+            **kwargs,
+        )
+        title = str(ctx.get("title") or ctx.get("name") or "").strip()
+        if not title:
+            return None
+
+        year_val = ctx.get("year")
+        year = str(year_val).strip() if year_val else None
+        season_fmt = str(ctx.get("season_fmt") or "").strip()
+        download_episodes = str(ctx.get("download_episodes") or "").strip()
+        season_episode = str(ctx.get("season_episode") or "").strip()
+        if download_episodes and season_fmt:
+            episode_tag = f"{season_fmt} {download_episodes}"
+        elif season_episode:
+            episode_tag = season_episode
+        elif season_fmt:
+            episode_tag = season_fmt
+        else:
+            episode_tag = None
+
+        category = str(ctx.get("category") or ctx.get("type") or "").strip() or None
+        web_source = str(ctx.get("webSource") or "").strip()
+        resource_term = str(ctx.get("resource_term") or "").strip()
+        audio_codec = str(ctx.get("audioCodec") or "").strip()
+        quality = " ".join(part for part in [web_source, resource_term] if part).strip()
+
+        specs: List[Tuple[str, str]] = []
+        if message.ctype == ContentType.DownloadAdded:
+            if ctx.get("site_name"):
+                specs.append(("站点", str(ctx["site_name"])))
+            if quality:
+                specs.append(("质量", quality))
+            if ctx.get("size"):
+                specs.append(("大小", str(ctx["size"])))
+        elif message.ctype == ContentType.OrganizeSuccess:
+            if ctx.get("releaseGroup"):
+                specs.append(("小组", str(ctx["releaseGroup"])))
+            org_quality = " ".join(
+                part for part in [resource_term, audio_codec] if part
+            ).strip()
+            if org_quality:
+                specs.append(("质量", org_quality))
+            if ctx.get("total_size"):
+                specs.append(("大小", str(ctx["total_size"])))
+            elif ctx.get("file_count"):
+                specs.append(("文件", f"{ctx['file_count']} 个"))
+        else:
+            if ctx.get("vote_average"):
+                specs.append(("评分", f"{ctx['vote_average']}/10"))
+            if ctx.get("username"):
+                specs.append(("用户", str(ctx["username"])))
+            if ctx.get("type"):
+                specs.append(("类型", str(ctx["type"])))
+
+        title_year = f"{title} ({year})" if year else title
+        caption = f"{status_text} · {title_year}"
+        if episode_tag:
+            caption = f"{caption} {episode_tag}"
+
+        return {
+            "status_text": status_text,
+            "accent_color": accent_color,
+            "title": title,
+            "year": year,
+            "episode_tag": episode_tag,
+            "category": category,
+            "specs": specs,
+            "timestamp": str(ctx.get("pubdate") or ctx.get("current_time") or ""),
+            "backdrop_url": ctx.get("backdrop") or message.image,
+            "poster_url": ctx.get("poster"),
+            "caption": caption,
+        }
 
     @staticmethod
     def _normalize_notification_for_dispatch(
@@ -1639,6 +1750,15 @@ class ChainBase(metaclass=ABCMeta):
         if not message:
             logger.warning("消息为空，跳过发送")
             return
+        if not message.card_data:
+            message.card_data = self._build_notification_card_data(
+                message=message,
+                meta=meta,
+                mediainfo=mediainfo,
+                torrentinfo=torrentinfo,
+                transferinfo=transferinfo,
+                **kwargs,
+            )
         if message.save_history:
             self.messageoper.add(**message.model_dump())
         dispatch_message = self._normalize_notification_for_dispatch(message)
@@ -1755,6 +1875,15 @@ class ChainBase(metaclass=ABCMeta):
         if not message:
             logger.warning("消息为空，跳过发送")
             return
+        if not message.card_data:
+            message.card_data = self._build_notification_card_data(
+                message=message,
+                meta=meta,
+                mediainfo=mediainfo,
+                torrentinfo=torrentinfo,
+                transferinfo=transferinfo,
+                **kwargs,
+            )
         if message.save_history:
             await self.messageoper.async_add(**message.model_dump())
         dispatch_message = self._normalize_notification_for_dispatch(message)

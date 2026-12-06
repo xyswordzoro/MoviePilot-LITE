@@ -585,7 +585,7 @@ class Telegram:
             self,
             title: str,
             text: Optional[str] = None,
-            image: Optional[str] = None,
+            image: Optional[Union[str, bytes]] = None,
             userid: Optional[str] = None,
             link: Optional[str] = None,
             buttons: Optional[List[List[dict]]] = None,
@@ -618,8 +618,8 @@ class Telegram:
         parse_mode = self._normalize_parse_mode(parse_mode)
         # Determine target chat_id with improved logic using user mapping
         chat_id = self._determine_target_chat_id(userid, original_chat_id)
-        if not title and not text:
-            logger.warn("标题和内容不能同时为空")
+        if not title and not text and not image:
+            logger.warn("标题、内容和图片不能同时为空")
             self._stop_typing_if_needed(chat_id, stop_typing)
             return {"success": False}
 
@@ -1374,12 +1374,14 @@ class Telegram:
             return None
 
     @staticmethod
-    def __process_image(image_url: Optional[str]) -> Optional[bytes]:
+    def __process_image(image_url: Optional[Union[str, bytes]]) -> Optional[bytes]:
         """
-        处理图片URL，获取图片内容
+        处理图片URL或内存图片字节流，获取图片内容
         """
         if not image_url:
             return None
+        if isinstance(image_url, (bytes, bytearray)):
+            return bytes(image_url)
         image = ImageHelper().fetch_image(image_url)
         if not image:
             logger.warn(f"图片获取失败: {image_url}，仅发送文本消息")
@@ -1394,9 +1396,10 @@ class Telegram:
         parse_mode = kwargs.get("parse_mode")
         try:
             if image:
+                prepared_caption = self._prepare_text(caption, parse_mode) if caption else None
                 return self._bot.send_photo(
                     photo=image,
-                    caption=self._prepare_text(caption, parse_mode),
+                    caption=prepared_caption,
                     **kwargs,
                 )
             else:
