@@ -537,7 +537,8 @@ class ImageHelper(metaclass=Singleton):
             f_pill = self._load_card_font(26, bold=True)
             f_title = self._load_card_font(72, bold=True)
             f_year = self._load_card_font(38, bold=False)
-            f_badge = self._load_card_font(27, bold=True)
+            f_ep = self._load_card_font(38, bold=True)
+            f_badge = self._load_card_font(28, bold=True)
             f_label = self._load_card_font(22, bold=False)
             f_val = self._load_card_font(28, bold=True)
             f_time = self._load_card_font(24, bold=False)
@@ -572,36 +573,39 @@ class ImageHelper(metaclass=Singleton):
                 gdraw, title, f_title, max_width=max(220, right_max_w - year_w)
             )
 
-            # 3. 季集与类别标签行
-            row_y = title_y + 100
+            # 3. 季集（柔和磨砂主题胶囊）与类别标签行
+            row_y = title_y + 96
             tag_x = right_x
             ep_w = 0
+            ep_h = 56
             if episode_tag:
-                ep_b = gdraw.textbbox((0, 0), episode_tag, font=f_badge)
-                ep_w = (ep_b[2] - ep_b[0]) + 38
+                ep_b = gdraw.textbbox((0, 0), episode_tag, font=f_ep)
+                ep_w = (ep_b[2] - ep_b[0]) + 42
                 gdraw.rounded_rectangle(
-                    [(tag_x, row_y), (tag_x + ep_w, row_y + 46)],
-                    radius=12,
-                    fill=(ar, ag, ab, 48),
-                    outline=(ar, ag, ab, 155),
+                    [(tag_x, row_y), (tag_x + ep_w, row_y + ep_h)],
+                    radius=14,
+                    fill=(ar, ag, ab, 72),
+                    outline=(ar, ag, ab, 210),
                     width=2,
                 )
-                tag_x += ep_w + 14
+                tag_x += ep_w + 16
 
+            cat_h = 50
+            cat_y = row_y + (ep_h - cat_h) // 2 if episode_tag else row_y
             if category:
                 cat_b = gdraw.textbbox((0, 0), category, font=f_badge)
-                cat_w = (cat_b[2] - cat_b[0]) + 36
+                cat_w = (cat_b[2] - cat_b[0]) + 38
                 gdraw.rounded_rectangle(
-                    [(tag_x, row_y), (tag_x + cat_w, row_y + 46)],
-                    radius=12,
-                    fill=(255, 255, 255, 30),
-                    outline=(255, 255, 255, 76),
+                    [(tag_x, cat_y), (tag_x + cat_w, cat_y + cat_h)],
+                    radius=13,
+                    fill=(255, 255, 255, 32),
+                    outline=(255, 255, 255, 82),
                     width=2,
                 )
 
             # 4. 玻璃态规格卡（最多 3 项，按文本宽度自适应）
             spec_items = [item for item in (specs or []) if item[0] and item[1]][:3]
-            spec_y = row_y + (70 if (episode_tag or category) else 16)
+            spec_y = row_y + (82 if (episode_tag or category) else 16)
             spec_cards = []
             if spec_items:
                 cur_x = right_x
@@ -649,15 +653,15 @@ class ImageHelper(metaclass=Singleton):
             cur_tag_x = right_x
             if episode_tag:
                 draw.text(
-                    (cur_tag_x + 19, row_y + 7),
+                    (cur_tag_x + 21, row_y + 6),
                     episode_tag,
-                    font=f_badge,
-                    fill=(224, 242, 254, 255),
+                    font=f_ep,
+                    fill=(248, 250, 252, 255),
                 )
-                cur_tag_x += ep_w + 14
+                cur_tag_x += ep_w + 16
             if category:
                 draw.text(
-                    (cur_tag_x + 18, row_y + 7),
+                    (cur_tag_x + 19, cat_y + 8),
                     category,
                     font=f_badge,
                     fill=(248, 250, 252, 245),
@@ -680,7 +684,7 @@ class ImageHelper(metaclass=Singleton):
                     fill=(255, 255, 255, 255),
                 )
 
-            # 5. 底部时间戳与标识
+            # 5. 底部时间戳
             foot_y = (spec_y + 122) if spec_cards else (row_y + 84)
             if timestamp:
                 draw.text(
@@ -689,14 +693,6 @@ class ImageHelper(metaclass=Singleton):
                     font=f_time,
                     fill=(226, 232, 240, 205),
                 )
-            mp_text = "MoviePilot"
-            mp_b = draw.textbbox((0, 0), mp_text, font=f_time)
-            draw.text(
-                (width - 48 - (mp_b[2] - mp_b[0]), foot_y),
-                mp_text,
-                font=f_time,
-                fill=(255, 255, 255, 130),
-            )
 
             buf = io.BytesIO()
             canvas.convert("RGB").save(buf, format="PNG", optimize=True)
