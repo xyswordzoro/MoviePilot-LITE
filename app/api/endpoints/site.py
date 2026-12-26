@@ -568,7 +568,11 @@ async def delete_site(
     """
     删除站点
     """
+    site = await Site.async_get(db, site_id)
     await Site.async_delete(db, site_id)
+    if site and site.domain:
+        from app.helper import site_log
+        site_log.delete_site_log(site.domain)
     # 插件站点删除
     await eventmanager.async_send_event(EventType.SiteDeleted, {"site_id": site_id})
     return schemas.Response(success=True)

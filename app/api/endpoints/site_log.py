@@ -41,16 +41,14 @@ def _set_log_disabled_ids(disabled_ids: List[int]) -> None:
     SystemConfigOper().set(SystemConfigKey.SiteLogDisabledSites, disabled_ids)
 
 
-def _disabled_domains() -> Set[str]:
+def _visible_domains() -> Set[str]:
     """
-    把关闭了站点日志的站点 ID 映射为站点域名（与站点日志文件名一致）。
+    返回当前仍存在且未关闭站点日志的站点域名集合，自动过滤已删除站点与已关闭站点。
     """
     disabled_ids = set(_get_log_disabled_ids())
-    if not disabled_ids:
-        return set()
     domains = set()
     for indexer in SitesHelper().get_indexers():
-        if indexer.get("id") in disabled_ids:
+        if indexer.get("id") not in disabled_ids:
             domain = StringUtils.get_url_domain(indexer.get("domain"))
             if domain:
                 domains.add(domain)
@@ -63,7 +61,7 @@ def list_site_logs(_: schemas.TokenPayload = Depends(verify_token)):
     获取所有站点日志概览
     :return: 站点列表，含最新汇总与最近活动时间，按最近活动倒序
     """
-    return site_log.list_sites(exclude_domains=_disabled_domains())
+    return site_log.list_sites(include_domains=_visible_domains())
 
 
 @router.get("/page", summary="站点日志页面", include_in_schema=False)
@@ -87,7 +85,7 @@ def read_site_log_records(domain: str, limit: int = 200, level: str = "all",
     if domain != "all" and not _DOMAIN_PATTERN.fullmatch(domain):
         raise HTTPException(status_code=404, detail="Not Found")
     return site_log.read_site_records(
-        domain, limit=limit, level=level, exclude_domains=_disabled_domains()
+        domain, limit=limit, level=level, include_domains=_visible_domains()
     )
 
 

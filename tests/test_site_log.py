@@ -127,3 +127,23 @@ def test_record_torrent_with_enum_media_type(log_dir):
     assert torrent["title"] == "奥德赛 / The Odyssey"
     assert torrent["media_type"] == "电影"
     assert torrent["tmdb_id"] == 1368337
+
+
+def test_include_domains_and_delete_site_log(log_dir):
+    """include_domains 过滤已删除站点，delete_site_log 删除对应日志文件。"""
+    site_log.begin_site("观众", "audiences.me")
+    site_log.record_torrent(raw_title="A1", status="ok")
+    site_log.end_site(total=1, new=1, ok=1, fail=0, word=0, cost=1.0)
+    site_log.begin_site("UBits", "ubits.club")
+    site_log.record_torrent(raw_title="U1", status="ok")
+    site_log.end_site(total=1, new=1, ok=1, fail=0, word=0, cost=1.0)
+
+    sites = site_log.list_sites(include_domains={"audiences.me"})
+    assert [s["domain"] for s in sites] == ["audiences.me"]
+    merged = site_log.read_site_records("all", include_domains={"audiences.me"})
+    assert [r["raw"] for r in merged if r["type"] == "torrent"] == ["A1"]
+    assert site_log.read_site_records("ubits.club", include_domains={"audiences.me"}) == []
+
+    site_log.delete_site_log("ubits.club")
+    assert not (log_dir / "ubits.club.log").exists()
+    assert (log_dir / "audiences.me.log").exists()

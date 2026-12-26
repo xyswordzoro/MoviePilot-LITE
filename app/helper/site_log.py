@@ -258,10 +258,29 @@ def _iter_records(path: Path, tail_size: int = 64 * 1024) -> List[Dict[str, Any]
     return records
 
 
-def list_sites(exclude_domains: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
+def delete_site_log(domain: str) -> None:
+    """
+    删除指定站点的日志文件
+    :param domain: 站点域名
+    """
+    safe_domain = _sanitize_domain(domain)
+    if not safe_domain:
+        return
+    path = get_base_dir() / f"{safe_domain}.log"
+    try:
+        with _write_lock:
+            if path.exists():
+                path.unlink()
+    except Exception:
+        pass
+
+
+def list_sites(exclude_domains: Optional[Set[str]] = None,
+               include_domains: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
     """
     概览所有站点日志，读取每个站点文件的最新汇总与最近活动时间
     :param exclude_domains: 不在站点日志中显示的站点域名集合
+    :param include_domains: 仅显示指定集合内的站点域名（为 None 时不限制）
     :return: 站点概览列表，按最近活动时间倒序
     """
     base_dir = get_base_dir()
@@ -271,6 +290,8 @@ def list_sites(exclude_domains: Optional[Set[str]] = None) -> List[Dict[str, Any
     sites = []
     for path in base_dir.glob("*.log"):
         if path.stem in exclude_domains:
+            continue
+        if include_domains is not None and path.stem not in include_domains:
             continue
         records = _iter_records(path)
         if not records:
@@ -294,13 +315,15 @@ def list_sites(exclude_domains: Optional[Set[str]] = None) -> List[Dict[str, Any
 
 def read_site_records(domain: str, limit: int = 200,
                       level: str = "all",
-                      exclude_domains: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
+                      exclude_domains: Optional[Set[str]] = None,
+                      include_domains: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
     """
     读取站点日志记录，最新在前；domain 为 all 时合并所有站点
     :param domain: 站点域名，all 表示全部站点
     :param limit: 返回的最大记录数
     :param level: 过滤级别 all/ok/word/fail
     :param exclude_domains: 不在站点日志中显示的站点域名集合
+    :param include_domains: 仅显示指定集合内的站点域名（为 None 时不限制）
     :return: 记录列表
     """
     base_dir = get_base_dir()
@@ -309,13 +332,18 @@ def read_site_records(domain: str, limit: int = 200,
         paths = [
             path for path in (base_dir.glob("*.log") if base_dir.exists() else [])
             if path.stem not in exclude_domains
+            and (include_domains is None or path.stem in include_domains)
         ]
         records: List[Dict[str, Any]] = []
         for path in paths:
             records.extend(_iter_records(path))
         records.sort(key=lambda r: r.get("time") or "", reverse=True)
     else:
-        if not _sanitize_domain(domain) or domain in exclude_domains:
+        if (
+            not _sanitize_domain(domain)
+            or domain in exclude_domains
+            or (include_domains is not None and domain not in include_domains)
+        ):
             return []
         records = _iter_records(base_dir / f"{domain}.log")
     result = []
