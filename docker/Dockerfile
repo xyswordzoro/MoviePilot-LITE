@@ -112,11 +112,12 @@ RUN if [ -f /app/public/index.html ]; then \
     && mv -f /tmp/MoviePilot-Plugins-main/plugins.v2/* /app/app/plugins/ \
     && cat /tmp/MoviePilot-Plugins-main/package.json | jq -r 'to_entries[] | select(.value.v2 == true) | .key' | awk '{print tolower($0)}' | \
     while read -r i; do if [ ! -d "/app/app/plugins/$i" ]; then mv "/tmp/MoviePilot-Plugins-main/plugins/$i" "/app/app/plugins/"; else echo "跳过 $i"; fi; done \
-    && curl -sL "https://raw.githubusercontent.com/jxxghp/MoviePilot-Resources/main/resources.v2/user.sites.v2.bin" -o /app/app/helper/user.sites.v2.bin \
+    && curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://raw.githubusercontent.com/jxxghp/MoviePilot-Resources/main/resources.v2/user.sites.v2.bin" -o /app/app/helper/user.sites.v2.bin \
     && python_ver=$(python3 -c 'import sys; print(f"cpython-{sys.version_info.major}{sys.version_info.minor}")') \
     && ARCH=$(uname -m) \
     && if [ "$ARCH" = "aarch64" ]; then SUFFIX="aarch64-linux-gnu"; else SUFFIX="x86_64-linux-gnu"; fi \
-    && curl -sL "https://raw.githubusercontent.com/jxxghp/MoviePilot-Resources/main/resources.v2/sites.${python_ver}-${SUFFIX}.so" -o "/app/app/helper/sites.${python_ver}-${SUFFIX}.so" \
+    && curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://raw.githubusercontent.com/jxxghp/MoviePilot-Resources/main/resources.v2/sites.${python_ver}-${SUFFIX}.so" -o "/app/app/helper/sites.${python_ver}-${SUFFIX}.so" \
+    && python3 -c "import pathlib; so=pathlib.Path('/app/app/helper/sites.${python_ver}-${SUFFIX}.so'); db=pathlib.Path('/app/app/helper/user.sites.v2.bin'); assert so.stat().st_size > 100000 and so.read_bytes()[:4] == bytes([127]) + b'ELF', f'sites 扩展下载异常: {so.stat().st_size} bytes'; assert db.stat().st_size > 1000 and db.read_bytes()[:1] != b'<', f'user.sites.v2.bin 下载异常: {db.stat().st_size} bytes'; print('sites 资源校验通过')" \
     # 仓库内置插件：上游已下架的封面插件（动态封面工坊 / Yahaha 封面工坊）由仓库自带，保证升级后仍可用
     && if [ -d /app/docker/bundled_plugins ]; then cp -rf /app/docker/bundled_plugins/* /app/app/plugins/ && echo "已内置封面插件"; fi \
     # LITE 兼容补丁：修正插件对 NEO 专有模块 app.adapters 的探测方式
